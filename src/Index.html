@@ -1,0 +1,208 @@
+<!doctype html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root{--bg:#14122b;--card:#221f45;--line:#3b376b;--text:#f6f1e4;--muted:#b4aed3;--gold:#e8bd5a}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+  main{max-width:1100px;margin:auto;padding:24px 16px 48px;text-align:center}
+  h1{font:700 clamp(30px,6vw,52px)/1.1 Georgia,serif;color:var(--gold);margin:4px 0}
+  h2{font:700 24px Georgia,serif;margin:28px 0 12px}
+  .muted{color:var(--muted)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+  .person{background:var(--card);border:3px solid var(--line);border-radius:12px;padding:8px;color:inherit;font:inherit;min-width:0;overflow-wrap:anywhere}
+  button.person{cursor:pointer} .person[aria-pressed=true]{border-color:var(--gold);background:#3a3166}
+  .person img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;display:block;margin-bottom:6px}
+  input,select{font:inherit;padding:12px;border-radius:8px;border:1px solid var(--line);width:100%;max-width:340px;margin:6px auto;display:block;background:#fff;color:#111}
+  .btn{font:600 16px system-ui,sans-serif;background:var(--gold);color:#1c1630;border:0;border-radius:8px;padding:12px 22px;margin:6px;cursor:pointer}
+  .btn.alt{background:var(--card);color:var(--text);border:1px solid var(--line)}
+  button:focus-visible{outline:3px solid #fff} button:disabled{opacity:.5}
+  #msg{position:sticky;bottom:12px;background:#fff;color:#111;padding:12px;border-radius:8px;margin-top:16px}
+  #qr{background:#fff;padding:16px;border-radius:12px;display:inline-block;margin:16px}
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px}
+  .podium{display:flex;gap:10px;justify-content:center;align-items:flex-start}
+  .podium .person{flex:1;max-width:200px} .podium .first{border-color:var(--gold)}
+  .rank{color:var(--gold);font-weight:700;font-size:20px}
+  a{color:var(--gold);word-break:break-all} [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div class="muted"><?= eventName ?></div>
+  <h1>Best Dress Award</h1>
+  <div id="app"><p class="muted">Loading…</p></div>
+  <div id="msg" role="status" hidden></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const PAGE = <?!= JSON.stringify(page) ?>;
+const URL_ = <?!= JSON.stringify(url) ?>;
+const app = document.getElementById('app');
+const CATS = ['Female', 'Male'];
+
+function el(tag, props, ...kids) {
+  const n = Object.assign(document.createElement(tag), props || {});
+  n.append(...kids.filter(k => k !== null && k !== undefined));
+  return n;
+}
+function say(text) {
+  const m = document.getElementById('msg');
+  m.textContent = text; m.hidden = !text;
+}
+function call(fn, args, done, fail) {
+  google.script.run
+    .withSuccessHandler(done)
+    .withFailureHandler(e => { say(e.message.replace(/^Error: /, '')); if (fail) fail(); })
+    [fn](...args);
+}
+const card = (c, tag, extra) => el(tag || 'div', { className: 'person' },
+  el('img', { src: c.photo, alt: c.name }), el('div', { textContent: c.name }), extra);
+
+/* ---------- Staff voting ---------- */
+function votePage() {
+  call('getBallot', [], data => {
+    app.textContent = '';
+    if (!data.open) {
+      app.append(el('p', { textContent: 'Voting is not open yet or has closed.' }),
+        el('button', { className: 'btn', textContent: 'Check again', onclick: votePage }));
+      return;
+    }
+    const pick = {};
+    const staff = el('input', { placeholder: 'Your staff ID', maxLength: 20, autocomplete: 'off' });
+    staff.setAttribute('aria-label', 'Your staff ID');
+    app.append(el('p', { textContent: 'Enter your staff ID, then tap one female and one male.' }), staff);
+    CATS.forEach(cat => {
+      const grid = el('div', { className: 'grid' });
+      data.candidates.filter(c => c.category === cat).forEach(c => {
+        const b = card(c, 'button');
+        b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+        b.onclick = () => {
+          grid.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+          pick[cat] = c.id;
+        };
+        grid.append(b);
+      });
+      app.append(el('h2', { textContent: 'Best Dressed ' + cat }), grid);
+    });
+    const send = el('button', { className: 'btn', textContent: 'Submit my vote' });
+    send.onclick = () => {
+      if (!staff.value.trim() || !pick.Female || !pick.Male) return say('Enter your staff ID and choose one female and one male.');
+      send.disabled = true; say('Sending…');
+      call('submitVote', [staff.value, pick.Female, pick.Male], () => {
+        say(''); app.textContent = '';
+        app.append(el('h2', { textContent: 'Thank you, your vote is in.' }));
+      }, () => send.disabled = false);
+    };
+    app.append(el('p', null, send));
+  });
+}
+
+/* ---------- Results ---------- */
+function podiums(r) {
+  return el('div', { className: 'cols' }, ...CATS.map(cat => {
+    const top = r[cat.toLowerCase()];
+    const row = el('div', { className: 'podium' }, ...top.map(c => {
+      const k = card(c, 'div', el('div', { className: 'muted', textContent: c.votes + (c.votes === 1 ? ' vote' : ' votes') }));
+      if (c.rank === 1) k.classList.add('first');
+      k.prepend(el('div', { className: 'rank', textContent: ['1st', '2nd', '3rd'][c.rank - 1] }));
+      return k;
+    }));
+    return el('section', null, el('h2', { textContent: 'Top 3 ' + cat }),
+      top.length ? row : el('p', { className: 'muted', textContent: 'No votes yet' }));
+  }));
+}
+
+/* ---------- Projector screen ---------- */
+function screenPage() {
+  const qrBox = el('div', { id: 'qr' });
+  const join = el('div', null, el('h2', { textContent: 'Scan to vote' }), qrBox, el('div', null, el('a', { href: URL_, textContent: URL_ })));
+  const status = el('p'), results = el('div');
+  app.textContent = ''; app.append(join, status, results);
+  if (window.QRCode) new QRCode(qrBox, { text: URL_, width: 280, height: 280 });
+  else qrBox.hidden = true;
+  const refresh = () => call('getScreen', [], r => {
+    say('');
+    join.hidden = r.reveal;
+    status.textContent = r.reveal ? 'Winners (' + r.total + ' votes cast)' : (r.open ? 'Voting is open. ' : 'Voting is closed. ') + r.total + ' votes received.';
+    results.textContent = '';
+    if (r.reveal) results.append(podiums(r));
+    setTimeout(refresh, 8000);
+  }, () => setTimeout(refresh, 8000));
+  refresh();
+}
+
+/* ---------- Organiser ---------- */
+function shrink(file) {
+  // Crops to 3:4 and compresses so the photo fits in one Sheet cell
+  return new Promise((resolve, reject) => {
+    const img = new Image(), src = URL.createObjectURL(file);
+    img.onerror = () => reject(new Error('That photo format is not supported. Use JPG or PNG.'));
+    img.onload = () => {
+      let w = 420, q = 0.8, out;
+      do {
+        const c = el('canvas', { width: w, height: Math.round(w * 4 / 3) });
+        const s = Math.max(c.width / img.width, c.height / img.height);
+        c.getContext('2d').drawImage(img, (c.width - img.width * s) / 2, (c.height - img.height * s) / 2, img.width * s, img.height * s);
+        out = c.toDataURL('image/jpeg', q);
+        w = Math.round(w * 0.9); q = Math.max(0.5, q - 0.05);
+      } while (out.length > 48000);
+      URL.revokeObjectURL(src); resolve(out);
+    };
+    img.src = src;
+  });
+}
+
+function adminPage() {
+  const pin = el('input', { type: 'password', placeholder: 'Organiser PIN' });
+  const go = el('button', { className: 'btn', textContent: 'Open organiser panel' });
+  go.onclick = () => call('adminData', [pin.value], d => panel(pin.value, d));
+  app.textContent = ''; app.append(pin, go);
+}
+
+function panel(pin, d) {
+  say('');
+  const redraw = x => panel(pin, x);
+  const btn = (text, fn, alt) => el('button', { className: 'btn' + (alt ? ' alt' : ''), textContent: text, onclick: fn });
+  const name = el('input', { placeholder: 'Candidate name', maxLength: 60 });
+  const cat = el('select', null, ...CATS.map(c => el('option', { textContent: c })));
+  const file = el('input', { type: 'file', accept: 'image/*' });
+  const add = btn('Add candidate', async () => {
+    if (!name.value.trim() || !file.files[0]) return say('Enter a name and choose a photo.');
+    add.disabled = true; say('Uploading…');
+    try {
+      call('addCandidate', [pin, name.value, cat.value, await shrink(file.files[0])], redraw, () => add.disabled = false);
+    } catch (e) { say(e.message); add.disabled = false; }
+  });
+  let armed = false;
+  const clear = btn('Clear all votes', () => {
+    if (!armed) { armed = true; clear.textContent = 'Tap again to delete all votes'; return; }
+    call('clearVotes', [pin], redraw);
+  }, true);
+
+  app.textContent = '';
+  app.append(
+    el('p', { textContent: 'Voting is ' + (d.open ? 'OPEN' : 'CLOSED') + '. Winners are ' + (d.reveal ? 'SHOWING' : 'HIDDEN') + ' on the screen.' }),
+    btn(d.open ? 'Close voting' : 'Open voting', () => call('setSetting', [pin, 'open', !d.open], redraw)),
+    btn(d.reveal ? 'Hide winners' : 'Reveal winners', () => call('setSetting', [pin, 'reveal', !d.reveal], redraw)),
+    btn('Refresh', () => call('adminData', [pin], redraw), true), clear,
+    el('p', null, el('a', { href: URL_ + '?page=screen', target: '_blank', textContent: 'Open projector screen (QR code and winners)' })),
+    el('h2', { textContent: 'Add candidate' }), name, cat, file, add,
+    el('h2', { textContent: 'Candidates (' + d.candidates.length + ')' }),
+    el('div', { className: 'grid' }, ...d.candidates.map(c => {
+      let sure = false;
+      const x = btn('Remove', () => {
+        if (!sure) { sure = true; x.textContent = 'Confirm'; return; }
+        call('removeCandidate', [pin, c.id], redraw);
+      }, true);
+      return card(c, 'div', el('div', null, el('div', { className: 'muted', textContent: c.category }), x));
+    })),
+    el('h2', { textContent: 'Live results, only you can see this (' + d.results.total + ' votes)' }),
+    podiums(d.results)
+  );
+}
+
+({ vote: votePage, screen: screenPage, admin: adminPage })[PAGE]();
+</script>
+</body>
+</html>

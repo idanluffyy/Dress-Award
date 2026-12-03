@@ -1,0 +1,7 @@
+{
+  "name": "best-dress-voting",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "test": "node test/test.js" },
+  "devDependencies": { "playwright": "^1.40.0" }
+}
